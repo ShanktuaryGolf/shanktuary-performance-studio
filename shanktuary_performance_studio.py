@@ -578,8 +578,8 @@ def load_image_asset(path, target_h=210, mirror=False, pad_square=True):
             print(f"[!] Error loading {path}: {e}")
     return None
 
-APP_VERSION = "v1.9.0"
-BUILD_NUMBER = "2026.11.08.1"
+APP_VERSION = "v1.9.1"
+BUILD_NUMBER = "2026.12.20.1"
 
 class ShanktuaryApp:
     # Bound on img_cache. Rotated overhead sprites measure ~0.5 MB each as PIL

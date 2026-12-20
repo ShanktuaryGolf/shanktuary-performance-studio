@@ -5,6 +5,10 @@
 
 ---
 
+## v1.9.1 - GSPro database picker
+
+With GSPro selected, use **Setup → Shot Source → GSPro database…** to see the configured file, browse for your live database, or return to auto-detect. Studio checks the Driving Range table before switching and rejects the installation template.
+
 ## v1.9.0 - PurePlay connection and shared shot views
 
 Build `2026.11.08.1`.
