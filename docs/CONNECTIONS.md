@@ -8,6 +8,19 @@ immediately. Nova and CGP retain their explicit **Connect** action; GSPro retain
 invalidates queued events from the old source. No source auto-starts on launch.
 Existing `both` configuration remains a compatibility mode, not a wizard choice.
 
+## GSPro database (same PC)
+
+With GSPro selected, open **Setup → Shot Source → GSPro database…** to see
+the configured path. **Browse…** selects and starts reading a custom database;
+**Use auto-detect** returns to the standard location. On Windows, that is
+`%USERPROFILE%\AppData\LocalLow\GSPro\GSPro\GSPro.db`. The installation
+template under `StreamingAssets\DefaultDatabase` is not the live database.
+
+Studio checks the Driving Range table before switching and reads but does not
+edit GSPro's data. An empty database is valid; after the reader starts, hit a
+new Driving Range shot. Existing rows are not reimported. If `SPS_GSPRO_DB`
+forces a path, the dialog shows it without allowing a change.
+
 ## PurePlay (experimental local files)
 
 Choose **Use PurePlay**, select its **Profiles** folder if it is not detected,

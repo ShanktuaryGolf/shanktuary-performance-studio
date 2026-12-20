@@ -1225,6 +1225,12 @@ class ShanktuaryApp:
             self.show_session_dropdown = False
             self.draw_screen()
 
+    def open_gspro_database_settings(self):
+        from src.ui.gspro_database_dialog import open_database_dialog
+
+        open_database_dialog(self.root, connection_setup_controller(),
+                             source_connections.active_for)
+
     def open_shot_source_picker(self):
         """Reopen the splash so the user can change shot source or club.
 
@@ -4260,6 +4266,10 @@ class ShanktuaryApp:
                 self.show_aim_modal = True
                 self.aim_modal_active_field = "distance"
                 self.draw_screen()
+                return
+
+            if _h(getattr(self, "setup_gspro_db_rect", None)):
+                self.open_gspro_database_settings()
                 return
 
             for ax0, ay0, ax1, ay1, key in getattr(
@@ -9986,9 +9996,15 @@ class ShanktuaryApp:
                                 fill=theme.ACCENT_TEXT if dev_up else theme.TEXT_3,
                                 font=(theme.ui_font(), 8), anchor="nw")
 
-        if source == "gspro":
-            row(lx0, ly + 76, "Database",
-                gspro_status.get("db_path") or "(auto-locating)")
+        self.setup_gspro_db_rect = None
+        if source in ("gspro", "both"):
+            rect = (lx0 + 18, ly + 72, lx1 - 18, ly + 94)
+            self.setup_gspro_db_rect = rect
+            self.canvas.create_rectangle(*rect, fill=theme.SURFACE_2,
+                                         outline=theme.HAIRLINE)
+            self.canvas.create_text(
+                (lx0 + lx1) / 2, ly + 83, text="GSPro database…",
+                fill=theme.ACCENT_TEXT, font=(theme.ui_font(), 9, "bold"))
         else:
             host = getattr(obs_server, "NOVA_HOST", None) or "openlaunch-nova.local"
             row(lx0, ly + 76, "Host", str(host))

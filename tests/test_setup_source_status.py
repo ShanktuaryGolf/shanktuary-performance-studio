@@ -144,3 +144,28 @@ def test_clicking_gspro_on_setup_persists_the_switch(app):
     # The card should now present GSPro as the device.
     texts = _texts(application)
     assert "GSPro" in texts
+
+
+def test_gspro_database_settings_button_opens_and_cancel_keeps_settings(app):
+    root, application, studio = app
+    from src.gspro import settings
+
+    application.view_mode = 10
+    application.draw_screen()
+    assert application.setup_gspro_db_rect is None
+    settings.save_settings(source="gspro")
+    application.view_mode = 10
+    application.draw_screen()
+    assert "GSPro database…" in _texts(application)
+    x0, y0, x1, y1 = application.setup_gspro_db_rect
+    event = tk.Event()
+    event.x, event.y = (x0 + x1) / 2, (y0 + y1) / 2
+    before = settings.load_settings(refresh=True)
+    application.handle_mouse_press(event)
+    dialog = next(child for child in root.winfo_children()
+                  if isinstance(child, tk.Toplevel) and child.title() == "GSPro database")
+    body = dialog.winfo_children()[0]
+    controls = body.winfo_children()[-1]
+    next(w for w in controls.winfo_children() if w.cget("text") == "Cancel").invoke()
+    assert not dialog.winfo_exists()
+    assert settings.load_settings(refresh=True) == before

@@ -29,6 +29,7 @@ import os
 import sqlite3
 import time
 from contextlib import ExitStack, closing, contextmanager
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .locate import locate_gspro_database_path
@@ -76,7 +77,7 @@ def _connect_readonly(db_path):
     approach, which also sees uncheckpointed WAL rows. The temporary
     directory is removed even if copying, opening, or querying fails.
     """
-    uri = "file:" + db_path.replace(" ", "%20") + "?mode=ro"
+    uri = Path(db_path).absolute().as_uri() + "?mode=ro"
     with ExitStack() as stack:
         try:
             conn = sqlite3.connect(uri, uri=True, timeout=1.0)
@@ -84,7 +85,7 @@ def _connect_readonly(db_path):
             tmp_dir = stack.enter_context(TemporaryDirectory(prefix="sps_gspro_"))
             copy_path = _copy_with_wal(db_path, tmp_dir)
             conn = sqlite3.connect(
-                "file:" + copy_path.replace(" ", "%20") + "?mode=ro", uri=True, timeout=1.0
+                Path(copy_path).absolute().as_uri() + "?mode=ro", uri=True, timeout=1.0
             )
         # Register after the directory so SQLite releases its files first
         # (required on Windows). Never replace Connection.close: it is read-only.
