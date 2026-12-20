@@ -150,6 +150,7 @@ def test_gspro_database_settings_button_opens_and_cancel_keeps_settings(app):
     root, application, studio = app
     from src.gspro import settings
 
+    settings.save_settings(source="nova")
     application.view_mode = 10
     application.draw_screen()
     assert application.setup_gspro_db_rect is None
