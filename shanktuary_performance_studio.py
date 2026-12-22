@@ -578,8 +578,8 @@ def load_image_asset(path, target_h=210, mirror=False, pad_square=True):
             print(f"[!] Error loading {path}: {e}")
     return None
 
-APP_VERSION = "v1.9.1"
-BUILD_NUMBER = "2026.12.20.1"
+APP_VERSION = "v1.9.2"
+BUILD_NUMBER = "2026.12.22.1"
 
 class ShanktuaryApp:
     # Bound on img_cache. Rotated overhead sprites measure ~0.5 MB each as PIL
@@ -808,6 +808,11 @@ class ShanktuaryApp:
         self.swing_lab_tare_rect = None
         self.swing_lab_hw_rect = None
         self.swing_lab_demo_rect = None
+        self.lab_replay = None
+        self.lab_replay_shot = None
+        self.lab_replay_dragging = False
+        self.lab_replay_controls = []
+        self.lab_replay_scrub_rect = None
         # Overview interactive regions
         self.overview_viewall_rect = None
         self.overview_prev_rect = None
@@ -1335,6 +1340,8 @@ class ShanktuaryApp:
         self.set_mode(next_mode)
 
     def set_mode(self, mode):
+        if mode != 8:
+            self._clear_lab_replay()
         self.view_mode = mode
         self.draw_screen()
 
@@ -2227,6 +2234,17 @@ class ShanktuaryApp:
         self.canvas.create_text(cx, y2 - 12, text="Press <Enter> to confirm  •  <Esc> to cancel", fill=theme.TEXT_3, font=(theme.ui_font(), 8))
 
     def handle_key_press(self, event):
+        if (self.view_mode == 8 and not any((
+                self.show_session_dropdown, self.show_filter_dropdown, self.show_club_menu,
+                self.show_tools_menu, self.show_spec_editor_modal, self.show_autofill_modal,
+                self.show_custom_club_modal, self.show_aim_modal, self.show_board_assign_modal,
+                self.show_pairing_modal))):
+            replay = self._active_lab_replay()
+            action = {"space": "play", "Left": "left", "Right": "right",
+                      "Escape": "back", "s": "speed"}.get(event.keysym)
+            if action and (replay or action == "play"):
+                self._apply_lab_replay_action(action)
+                return "break"
         # The step-on prompt owns the keyboard while it is up. Escape must
         # always back out: a user who stepped on the wrong board first needs
         # a way to restart rather than be stuck with it.
@@ -3031,6 +3049,12 @@ class ShanktuaryApp:
 
     def poll_pressure_stream(self):
         try:
+            replay = self._active_lab_replay()
+            if replay and replay.playing:
+                replay.tick(time.monotonic())
+                # Still render the final frame if this tick reached the end.
+                if not getattr(obs_server, "pressure_manager", None):
+                    self.draw_screen()
             if hasattr(obs_server, "pressure_manager") and obs_server.pressure_manager:
                 pm = obs_server.pressure_manager
                 latest = pm.latest_frame
@@ -3127,8 +3151,9 @@ class ShanktuaryApp:
 
         sess = self.get_active_session()
         sess["shots"].append(msg)
-        self.selected_shot_index = len(sess["shots"]) - 1
-        self.current_shot = msg
+        if self._active_lab_replay() is None:
+            self.selected_shot_index = len(sess["shots"]) - 1
+            self.current_shot = msg
         self.save_session_to_file()
 
         # Aim calibration collects raw start lines. The shot is stored
@@ -3325,6 +3350,41 @@ class ShanktuaryApp:
             return False
         return idx < len(shots) - 1
 
+    def _clear_lab_replay(self):
+        self.lab_replay = None
+        self.lab_replay_shot = None
+        self.lab_replay_dragging = False
+
+    def _active_lab_replay(self):
+        replay = getattr(self, "lab_replay", None)
+        if replay and (self.view_mode != 8 or self.current_shot is not self.lab_replay_shot):
+            self._clear_lab_replay()
+            return None
+        return replay
+
+    def _apply_lab_replay_action(self, action, fraction=None):
+        replay = self._active_lab_replay()
+        if action == "back":
+            self._clear_lab_replay()
+        else:
+            if replay is None:
+                from src.processing.pressure.replay import PressureReplay
+
+                replay = PressureReplay(self.get_pressure_trace(self.current_shot) or ())
+                if not replay.times:
+                    return
+                self.lab_replay, self.lab_replay_shot = replay, self.current_shot
+            if action == "play":
+                replay.toggle(time.monotonic())
+            elif action == "speed":
+                speeds = replay.SPEEDS
+                replay.change_speed(speeds[(speeds.index(replay.speed) + 1) % len(speeds)], time.monotonic())
+            elif action == "seek":
+                replay.seek(fraction * replay.duration)
+            elif action in ("left", "right"):
+                replay.seek(replay.position + (-0.1 if action == "left" else 0.1))
+        self.draw_screen()
+
     def pressure_display_trail(self):
         """Frames the pressure panels should draw.
 
@@ -3337,6 +3397,9 @@ class ShanktuaryApp:
 
         Returns (frames, is_stored) so callers can label a review correctly.
         """
+        replay = self._active_lab_replay()
+        if replay:
+            return replay.frames, True
         live = self.swing_lab_history
         stored = None
         if self.current_shot:
@@ -4423,6 +4486,17 @@ class ShanktuaryApp:
                     self.root.after(2000, self.clear_copy_feedback)
                     self.draw_screen()
                 return
+            self.lab_replay_dragging = False
+            for (left, top, right, bottom), action in self.lab_replay_controls:
+                if left <= event.x <= right and top <= event.y <= bottom:
+                    self._apply_lab_replay_action(action)
+                    return
+            if getattr(self, "lab_replay_scrub_rect", None):
+                left, top, right, bottom = self.lab_replay_scrub_rect
+                if left <= event.x <= right and top <= event.y <= bottom:
+                    self.lab_replay_dragging = True
+                    self._apply_lab_replay_action("seek", (event.x - left) / (right - left))
+                    return
             if self.swing_lab_hw_rect and self.swing_lab_hw_rect[0] <= event.x <= self.swing_lab_hw_rect[2] and self.swing_lab_hw_rect[1] <= event.y <= self.swing_lab_hw_rect[3]:
                 # Board pairing lives in Setup now (draw_setup_viewport) --
                 # route there instead of opening the old standalone modal's
@@ -4470,6 +4544,10 @@ class ShanktuaryApp:
                         return
 
     def handle_mouse_drag(self, event):
+        if self.view_mode == 8 and self.lab_replay_dragging and self.lab_replay_scrub_rect:
+            left, _, right, _ = self.lab_replay_scrub_rect
+            self._apply_lab_replay_action("seek", (event.x - left) / (right - left))
+            return
         if self.view_mode == 3 and self.dispersion_splitter_dragging:
             offset_x = theme.RAIL_W if self.sidebar_collapsed else self.sidebar_width
             avail_w = max(100, self.canvas.winfo_width() - offset_x)
@@ -4486,6 +4564,7 @@ class ShanktuaryApp:
             self.draw_screen()
 
     def handle_mouse_release(self, event):
+        self.lab_replay_dragging = False
         if self.dispersion_splitter_dragging:
             self.dispersion_splitter_dragging = False
             self.draw_screen()
@@ -8559,8 +8638,9 @@ class ShanktuaryApp:
 
         # Get latest pressure sample. Reviewing an older shot shows THAT
         # shot's values; otherwise live board data wins.
-        latest = None
-        if self.is_reviewing_past_shot() and self.current_shot:
+        replay = self._active_lab_replay()
+        latest = replay.frames[replay.index] if replay else None
+        if latest is None and self.is_reviewing_past_shot() and self.current_shot:
             trace = self.get_pressure_trace(self.current_shot)
             if trace:
                 latest = trace[-1]
@@ -8653,7 +8733,8 @@ class ShanktuaryApp:
         self.canvas.create_text((tare_x1 + tare_x2) // 2, (btn_y1 + btn_y2) // 2, text="⚖ Tare Zero", fill=theme.TEXT_2, font=(theme.ui_font(), 8), anchor="center")
 
         # 3. Main Workspace Split (Left: Heatmap, Right: COP & Curves)
-        content_y1 = bar_y2 + 10
+        self.draw_lab_replay_controls(bar_x1, bar_x2, bar_y2 + 5)
+        content_y1 = bar_y2 + 42
         content_h = bot_y - content_y1
 
         # Per the Swing Lab mockup: CoP trail and dual-foot pressure share the
@@ -8750,6 +8831,49 @@ class ShanktuaryApp:
                                         bot_y - bot_y1 - 28, series="transfer")
         self.draw_force_timeline_canvas(fc_x1, bot_y1 + 24, cw_,
                                         bot_y - bot_y1 - 28, series="force")
+
+    def draw_lab_replay_controls(self, x1, x2, y):
+        replay = self._active_lab_replay()
+        self.lab_replay_controls = []
+        self.lab_replay_scrub_rect = None
+
+        def button(left, width, label, action):
+            rect = (left, y, left + width, y + 26)
+            self.canvas.create_rectangle(*rect, fill=theme.SURFACE_2, outline=theme.HAIRLINE)
+            self.canvas.create_text(left + width / 2, y + 13, text=label, fill=theme.TEXT,
+                                    font=(theme.ui_font(), 8, "bold"))
+            self.lab_replay_controls.append((rect, action))
+
+        if not replay:
+            trace = self.get_pressure_trace(self.current_shot) if self.current_shot else None
+            if trace and len(trace) > 1:
+                from src.processing.pressure.replay import PressureReplay
+                if PressureReplay._timing(trace):
+                    button(x1, 142, "▶ Replay shot  [Space]", "play")
+                    label = "Saved pressure trace"
+                else:
+                    label = "Saved pressure trace · playback timing unavailable"
+            else:
+                label = "No saved pressure trace for this shot" if self.current_shot else "Select a shot to replay"
+            self.canvas.create_text(x1 + (152 if self.lab_replay_controls else 0), y + 13,
+                                    text=label, fill=theme.TEXT_2, anchor="w",
+                                    font=(theme.ui_font(), 8))
+            return
+
+        button(x1, 63, "Pause" if replay.playing else "Play", "play")
+        button(x1 + 69, 55, {1.0: "1×", 0.5: "½×", 0.25: "¼×"}[replay.speed], "speed")
+        button(x1 + 130, 92, "Exit replay", "back")
+        self.canvas.create_text(x2, y + 13, anchor="e",
+                                text=f"Replay  {replay.position:.1f} / {replay.duration:.1f} s",
+                                fill=theme.TEXT_2, font=(theme.ui_font(), 8))
+        left, right = x1 + 234, x2 - 125
+        if right > left + 16:
+            self.lab_replay_scrub_rect = (left, y, right, y + 26)
+            self.canvas.create_line(left, y + 13, right, y + 13, fill=theme.HAIRLINE, width=4)
+            cursor = left + (right - left) * replay.position / replay.duration
+            self.canvas.create_line(left, y + 13, cursor, y + 13, fill=theme.ACCENT_LINE, width=4)
+            self.canvas.create_oval(cursor - 4, y + 9, cursor + 4, y + 17,
+                                    fill=theme.ACCENT_LINE, outline="")
 
     def draw_single_foot_heatmap(self, x1, y1, w, h, is_left=True, latest=None):
         x2, y2 = x1 + w, y1 + h
@@ -8858,7 +8982,9 @@ class ShanktuaryApp:
 
         if len(trail) > 1:
             pts = []
-            for item in trail[-120:]:
+            replay = self._active_lab_replay()
+            visible = trail[max(0, replay.index - 119):replay.index + 1] if replay else trail[-120:]
+            for item in visible:
                 tx = cx + int(item.get("cop_x", 0.0) * scale)
                 ty = cy - int(item.get("cop_y", 0.0) * scale)
                 pts.append((tx, ty, item.get("phase", "Address")))
@@ -8902,10 +9028,13 @@ class ShanktuaryApp:
                                     font=(theme.ui_font(), 9))
             return
 
-        samples = trail[-120:]
+        replay = self._active_lab_replay()
+        samples = trail if replay else trail[-120:]
         n = len(samples)
 
         def sx(i):
+            if replay:
+                return gx1 + replay.times[i] / replay.duration * gw
             return gx1 + (i / float(max(1, n - 1))) * gw
 
         # Phase bands along the bottom, from the sample phases themselves.
@@ -8970,6 +9099,10 @@ class ShanktuaryApp:
                                         fill=theme.WARN,
                                         font=(theme.ui_font(), 7), anchor="s")
                 break
+
+        if replay:
+            cursor_x = gx1 + gw * replay.position / replay.duration
+            self.canvas.create_line(cursor_x, gy1, cursor_x, gy2, fill=theme.TEXT, width=2)
 
         # Legend on the panel header row, clear of the plot.
         lx = gx2
